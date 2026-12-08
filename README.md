@@ -7,14 +7,15 @@ The SareeHub backend provides the REST API and PostgreSQL persistence used by th
 - Node.js and TypeScript (ES modules)
 - Express 5
 - PostgreSQL
-- Prisma ORM and Prisma Migrate
+- Prisma ORM, Prisma Client, and PrismaPg adapter (all 7.10.1)
 - Zod validation
 - Helmet, CORS, and `express-rate-limit`
 - `tsx` for the development server
 
 ## Prerequisites
 
-- Node.js and npm
+- Node.js `^22.12.0`, `^24.0.0`, or `>=26.0.0`, and npm. These versions satisfy both Prisma and Vitest.
+- TypeScript 5.4 or later (the project currently uses 7.0.2)
 - PostgreSQL
 
 ## Installation
@@ -89,10 +90,24 @@ npx prisma migrate dev --name <migration_name>
 npx prisma migrate deploy
 
 # Generate the Prisma Client
-npx prisma generate
+npm run prisma:generate
 ```
 
-The repository includes migrations for the current schema, including the `ProductImage` metadata model. Image upload and management API routes are not implemented yet.
+Prisma CLI, Prisma Client, and `@prisma/adapter-pg` are pinned to 7.10.1. The generated TypeScript ESM client is written to `src/generated/prisma/` and is ignored by Git. Build, type-check, development, test, and provisioning scripts generate it before use. Production starts the compiled files from `dist/`; build the application before deployment.
+
+`prisma.config.ts` loads `.env` for CLI database operations. `prisma generate`, `prisma validate`, and `prisma format` do not need a database URL and use a non-connectable placeholder if none is set. Migration and other database commands fail closed unless `DATABASE_URL` is configured. The application itself requires `DATABASE_URL` when PrismaPg initializes.
+
+The application uses a bounded PostgreSQL pool: at most 10 connections per server process, a 5-second connection timeout, and a 5-minute idle timeout. Ten connections cap per-process database usage; the timeout makes unavailable database connections fail promptly; the idle lifetime preserves the former Prisma 6 default rather than adopting node-postgres's shorter 10-second default.
+
+Prisma 7 changed the driver and may report PostgreSQL serialization conflicts from raw SQL as adapter transaction conflicts wrapped in Prisma `P2010`. Purchase receipt processing recognizes this exact adapter conflict alongside Prisma `P2034` and retains its existing three-attempt serializable retry limit.
+
+The Prisma 7 dependency migration changed no schema and created no database migrations. The existing 10 migration files are preserved. Image upload and management API routes remain unimplemented.
+
+### Temporary Effect security override
+
+`@prisma/config@7.10.1` pins Effect 3.20.0, which is affected by GHSA-7589-6fvf-x4pw. The root `overrides` entry scopes Effect 3.22.1 to `@prisma/config`; this patched version passed Prisma generation, validation, migrations status checks, builds, and automated tests. This is a temporary compatibility workaround until Prisma publishes a config dependency using a patched Effect version. Recheck the upstream Prisma dependency before removing the override. The override is tested through Prisma CLI operations but remains outside Prisma's exact dependency pin.
+
+Dependency audit status remains unverified. The npm registry advisory endpoint failed for both `npm audit` and `npm audit --omit=dev` during the latest backend verification.
 
 ### Provision the initial ADMIN
 
@@ -144,6 +159,31 @@ npm run typecheck
 
 The server connects to PostgreSQL before listening. The default local API address is `http://localhost:5000`.
 
+## Automated tests
+
+Tests use Vitest and Supertest. Unit tests are database-free. Integration tests require a separate PostgreSQL database named `sareehub_test`; they reject missing URLs and any database URL whose database name is not exactly `sareehub_test`. Integration execution is single-worker to avoid unsafe parallel database cleanup. Helpers check `current_database()` before creating or deleting test records and only remove user IDs created by the current test run.
+
+Create the dedicated database once (using an account permitted to create databases), then configure a test-only connection. Do not point it at `sareehub`:
+
+```powershell
+Set-Location E:\Business\sareehub\backend
+psql -U postgres -c "CREATE DATABASE sareehub_test;"
+Copy-Item .env.test.example .env.test
+# Edit .env.test and replace placeholders with credentials for the test database.
+npm run test:db:prepare
+```
+
+`.env.test` is ignored by Git. It must define `TEST_DATABASE_URL` for `sareehub_test` and a separate `TEST_JWT_SECRET` of at least 32 characters. Tests never fall back to `DATABASE_URL`. `test:db:prepare` verifies the connected database name before applying the existing migrations; it does not reset the database. The integration setup validates the test URL before assigning it to Prisma's `DATABASE_URL`, and it imports Prisma and the app only after the test environment is established. The test app import uses `src/app.ts`, which does not start the production listener in `src/server.ts`.
+
+```powershell
+npm run test:unit
+npm run test:integration
+npm test
+npm run test:watch
+```
+
+Unit tests cover request validators, database URL safeguards, and startup failure handling. Integration tests use synthetic ADMIN and STAFF accounts and cover all seven inventory routes, all 25 status pairs, rollback, concurrent stock writes, product tracking changes, and purchase receipt replay. Fixture cleanup is scoped to the test data and never resets or truncates the database.
+
 ## API endpoints
 
 All routes are JSON APIs under `/api` unless noted. Request bodies are validated where the corresponding route uses a validator; successful responses generally use a `{ success, message?, data }` envelope.
@@ -166,6 +206,8 @@ All routes are JSON APIs under `/api` unless noted. Request bodies are validated
 | `PATCH` | `/api/varieties/:id/status` | Activate or deactivate a variety. |
 | `POST` | `/api/inventory/units` | Add unique-piece inventory. |
 | `GET` | `/api/inventory/products/:productId/units` | List a product's inventory units. |
+| `PATCH` | `/api/inventory/units/:unitId/status` | Change a unit's status with a reason and any required inspection outcome. |
+| `GET` | `/api/inventory/units/:unitId/status-history` | List the unit's status history with pagination. |
 | `POST` | `/api/inventory/bulk` | Add bulk stock. |
 | `GET` | `/api/inventory/bulk/:productId` | Get bulk stock batches and total. |
 | `POST` | `/api/inventory/bulk/deduct` | Deduct bulk stock. |
@@ -185,7 +227,7 @@ The API applies Helmet headers, a configurable CORS origin, a 1 MB JSON body lim
 
 - Product listing, creation, partial editing, and activate/deactivate status updates.
 - Category and variety creation, listing, renaming, and status updates.
-- Unique-piece inventory and bulk stock management, including bulk deduction.
+- Unique-piece inventory and bulk stock management, including bulk deduction. A product's tracking type can change only before its first inventory activity. Sold or damaged pieces and depleted batches still count as inventory history.
 - Purchase order creation, listing, detail retrieval, and limited status transitions.
 - Purchase receipt recording with idempotency handling and inventory creation.
 - Supplier creation, listing, editing, and status updates.
@@ -198,4 +240,4 @@ The API applies Helmet headers, a configurable CORS origin, a 1 MB JSON body lim
 - Product image upload, listing, primary-image selection, and deletion using Cloudinary. The database metadata foundation exists, but image APIs and storage integration do not.
 - ADMIN user-account management endpoints and password-change functionality.
 - Sales, customer, and billing APIs; no sales-history models or routes are currently implemented.
-- Automated backend test and lint scripts.
+- Expanded automated tests for inventory, purchases, authorization edge cases and transactional failure paths.
