@@ -1,8 +1,9 @@
 
-import { Prisma } from "@prisma/client";
-import type { InventoryTracking } from "@prisma/client";
+import { Prisma } from "../generated/prisma/client.js";
+import type { InventoryTracking } from "../generated/prisma/client.js";
 
 import prisma from "../lib/prisma.js";
+import { lockInventoryProducts } from "../lib/lock-inventory-products.js";
 import { generateProductCode } from "./code-generator.service.js";
 import type { UpdateProductInput } from "../validators/product.validator.js";
 
@@ -148,6 +149,10 @@ export async function getProducts(includeCostPrice: boolean) {
 
 export async function updateProduct(id: string, input: UpdateProductInput) {
   return prisma.$transaction(async (tx) => {
+    if (input.inventoryTracking !== undefined) {
+      await lockInventoryProducts(tx, [id]);
+    }
+
     const existing = await tx.product.findUnique({ where: { id } });
     if (!existing) {
       throw new ProductUpdateError("Product not found", 404);
@@ -175,19 +180,15 @@ export async function updateProduct(id: string, input: UpdateProductInput) {
       input.inventoryTracking !== undefined &&
       input.inventoryTracking !== existing.inventoryTracking
     ) {
-      const [trackedUnits, stockedBatches] = await Promise.all([
-        tx.inventoryUnit.count({
-          where: {
-            productId: id,
-            status: { in: ["AVAILABLE", "RESERVED", "RETURNED"] },
-          },
-        }),
-        tx.stockBatch.count({ where: { productId: id, quantity: { gt: 0 } } }),
+      const [unit, batch, movement] = await Promise.all([
+        tx.inventoryUnit.findFirst({ where: { productId: id }, select: { id: true } }),
+        tx.stockBatch.findFirst({ where: { productId: id }, select: { id: true } }),
+        tx.stockMovement.findFirst({ where: { productId: id }, select: { id: true } }),
       ]);
 
-      if (trackedUnits > 0 || stockedBatches > 0) {
+      if (unit || batch || movement) {
         throw new ProductUpdateError(
-          "Inventory tracking cannot be changed while the product has stock",
+          "Inventory tracking cannot be changed after inventory activity",
           409,
         );
       }
@@ -230,5 +231,5 @@ export async function updateProduct(id: string, input: UpdateProductInput) {
     });
 
     return updated;
-  });
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
 }

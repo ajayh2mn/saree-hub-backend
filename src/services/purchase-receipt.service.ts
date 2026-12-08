@@ -1,9 +1,10 @@
 
-import { Prisma } from "@prisma/client";
-import type { InventoryTracking } from "@prisma/client";
+import { Prisma } from "../generated/prisma/client.js";
+import type { InventoryTracking } from "../generated/prisma/client.js";
 import { createHash } from "node:crypto";
 
 import prisma from "../lib/prisma.js";
+import { lockInventoryProducts } from "../lib/lock-inventory-products.js";
 import { generatePieceCode } from "./code-generator.service.js";
 
 interface CreatePurchaseReceiptInput {
@@ -88,6 +89,20 @@ function generateRequestHash(
     .digest("hex");
 }
 
+function isRetryableTransactionConflict(error: unknown): boolean {
+  if (!(error instanceof Prisma.PrismaClientKnownRequestError)) return false;
+  if (error.code === "P2034") return true;
+  if (error.code !== "P2010") return false;
+
+  // PrismaPg surfaces PostgreSQL serialization/deadlock errors from raw SQL
+  // as P2010 with the adapter's typed transaction-conflict cause.
+  const adapterError = error.meta?.driverAdapterError;
+  if (typeof adapterError !== "object" || adapterError === null) return false;
+  const cause = (adapterError as { cause?: unknown }).cause;
+  return typeof cause === "object" && cause !== null
+    && (cause as { kind?: unknown }).kind === "TransactionWriteConflict";
+}
+
 // Return an existing receipt for a previously used key.
 async function findReceiptByIdempotencyKey(
   idempotencyKey: string,
@@ -161,6 +176,13 @@ export async function createPurchaseReceipt(
               `Cannot receive items for purchase order with status ${purchaseOrder.status}`,
             );
           }
+
+          // Lock the products being received before using their tracking types.
+          // A product changed since this serializable snapshot triggers a retry.
+          const requestedItemIds = new Set(input.items.map((item) => item.purchaseOrderItemId));
+          await lockInventoryProducts(tx, purchaseOrder.items
+            .filter((item) => requestedItemIds.has(item.id))
+            .map((item) => item.productId));
 
           // 4. Validate receipt items against purchase order items.
           const validatedItems = input.items.map(
@@ -440,11 +462,7 @@ export async function createPurchaseReceipt(
       }
 
       // 15. Retry serialization conflicts.
-      if (
-        error instanceof Prisma.PrismaClientKnownRequestError &&
-        error.code === "P2034" &&
-        attempt < maxAttempts
-      ) {
+      if (isRetryableTransactionConflict(error) && attempt < maxAttempts) {
         continue;
       }
 

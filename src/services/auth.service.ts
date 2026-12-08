@@ -1,6 +1,6 @@
 import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
-import type { UserRole } from "@prisma/client";
+import type { UserRole } from "../generated/prisma/client.js";
 
 import prisma from "../lib/prisma.js";
 import type { LoginInput } from "../validators/auth.validator.js";

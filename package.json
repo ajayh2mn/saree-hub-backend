@@ -4,20 +4,26 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "dev": "tsx watch src/server.ts",
-    "build": "tsc",
+    "dev": "npm run prisma:generate && tsx watch src/server.ts",
+    "build": "npm run prisma:generate && tsc",
     "start": "node dist/server.js",
-    "typecheck": "tsc --noEmit",
-    "provision:admin": "tsx src/scripts/provision-admin.ts",
-    "provision:staff": "tsx src/scripts/provision-staff.ts"
+    "typecheck": "npm run prisma:generate && tsc --noEmit",
+    "prisma:generate": "prisma generate",
+    "test": "npm run test:unit && npm run test:integration",
+    "test:unit": "npm run prisma:generate && vitest run --config vitest.config.ts",
+    "test:integration": "npm run prisma:generate && vitest run --config vitest.integration.config.ts",
+    "test:watch": "npm run prisma:generate && vitest --config vitest.config.ts",
+    "test:db:prepare": "node tests/prepare-database.mjs",
+    "provision:admin": "npm run prisma:generate && tsx src/scripts/provision-admin.ts",
+    "provision:staff": "npm run prisma:generate && tsx src/scripts/provision-staff.ts"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "type": "module",
   "dependencies": {
-    "@prisma/adapter-pg": "^7.10.1",
-    "@prisma/client": "^6.19.3",
+    "@prisma/adapter-pg": "7.10.1",
+    "@prisma/client": "7.10.1",
     "bcrypt": "^6.0.0",
     "cors": "^2.8.6",
     "dotenv": "^18.0.10",
@@ -35,8 +41,17 @@
     "@types/jsonwebtoken": "^9.0.10",
     "@types/node": "^26.6.6",
     "@types/pg": "^8.23.1",
-    "prisma": "^6.19.3",
+    "@types/supertest": "^7.2.1",
+    "prisma": "7.10.1",
+    "supertest": "^7.3.2",
     "tsx": "^4.23.15",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "vite": "^6.4.6",
+    "vitest": "^5.1.2"
+  },
+  "overrides": {
+    "@prisma/config": {
+      "effect": "3.22.1"
+    }
   }
 }
