@@ -2,8 +2,10 @@ node_modules/
 .env
 .env.*
 !.env.example
+!.env.test.example
 dist/
 build/
+src/generated/prisma/
 *.pem
 *.key
 *.p12

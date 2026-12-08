@@ -1,10 +1,12 @@
 generator client {
-  provider = "prisma-client-js"
+  provider               = "prisma-client"
+  output                 = "../src/generated/prisma"
+  moduleFormat           = "esm"
+  importFileExtension    = "ts"
 }
 
 datasource db {
   provider = "postgresql"
-  url      = env("DATABASE_URL")
 }
 
 // ==================== ENUMS ====================
@@ -20,6 +22,11 @@ enum PieceStatus {
   SOLD
   RETURNED
   DAMAGED
+}
+
+enum InspectionOutcome {
+  PASS
+  FAIL
 }
 
 enum StockMovementType {
@@ -54,6 +61,8 @@ model User {
   isActive     Boolean  @default(true)
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
+
+  inventoryUnitStatusHistory InventoryUnitStatusHistory[]
 
   @@map("users")
 }
@@ -164,10 +173,31 @@ model InventoryUnit {
   product             Product              @relation(fields: [productId], references: [id])
   purchaseReceiptItem PurchaseReceiptItem? @relation(fields: [purchaseReceiptItemId], references: [id])
   movements           StockMovement[]
+  statusHistory       InventoryUnitStatusHistory[]
 
   @@index([productId, status])
   @@index([purchaseReceiptItemId])
   @@map("inventory_units")
+}
+
+// ==================== INVENTORY UNIT STATUS HISTORY ====================
+
+model InventoryUnitStatusHistory {
+  id                String            @id @default(uuid()) @db.Uuid
+  inventoryUnitId   String            @db.Uuid
+  fromStatus        PieceStatus
+  toStatus          PieceStatus
+  performedByUserId String            @db.Uuid
+  reason            String            @db.Text
+  inspectionOutcome InspectionOutcome?
+  createdAt         DateTime          @default(now())
+
+  inventoryUnit InventoryUnit @relation(fields: [inventoryUnitId], references: [id], onDelete: Restrict)
+  performedBy   User          @relation(fields: [performedByUserId], references: [id], onDelete: Restrict)
+
+  @@index([inventoryUnitId, createdAt])
+  @@index([performedByUserId, createdAt])
+  @@map("inventory_unit_status_history")
 }
 
 // ==================== STOCK BATCH ====================

@@ -1,6 +1,6 @@
-import { Prisma } from "@prisma/client";
+import { Prisma } from "../generated/prisma/client.js";
 import prisma from "../lib/prisma.js";
-import type { PurchaseOrderStatus } from "@prisma/client";
+import type { PurchaseOrderStatus } from "../generated/prisma/client.js";
 
 interface CreatePurchaseOrderInput {
   supplierId: string;
@@ -158,14 +158,20 @@ export async function updatePurchaseOrderStatus(
       throw new Error(`Cannot change status from ${purchaseOrder.status}`);
     }
 
-    const updatedOrder = await tx.purchaseOrder.update({
-      where: { id },
+    const result = await tx.purchaseOrder.updateMany({
+      where: { id, status: purchaseOrder.status },
       data: {
         status: newStatus as PurchaseOrderStatus,
       },
-      include: purchaseOrderResponseInclude(includeCosts),
     });
 
-    return updatedOrder;
-  });
+    if (result.count !== 1) {
+      throw new Error("Cannot change status because the purchase order status changed concurrently");
+    }
+
+    return tx.purchaseOrder.findUniqueOrThrow({
+      where: { id },
+      include: purchaseOrderResponseInclude(includeCosts),
+    });
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
 }

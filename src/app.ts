@@ -63,7 +63,12 @@ app.use(
     res: express.Response,
     _next: express.NextFunction,
   ) => {
-    console.error(error);
+    if (error instanceof SyntaxError && "type" in error && error.type === "entity.parse.failed") {
+      res.status(400).json({ success: false, message: "Malformed JSON" });
+      return;
+    }
+
+    console.error("Unexpected request failure", { statusCode: 500 });
 
     res.status(500).json({
       success: false,

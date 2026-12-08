@@ -1,5 +1,5 @@
 import type { RequestHandler } from "express";
-import type { UserRole } from "@prisma/client";
+import type { UserRole } from "../generated/prisma/client.js";
 
 export function requireRole(...allowedRoles: UserRole[]): RequestHandler {
   return (req, res, next) => {
